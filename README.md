@@ -23,6 +23,9 @@ A team-management app modeled on Ninety's EOS edition: Scorecard (Measurables), 
 - [Known Limitations](#known-limitations)
 - [Implemented Bonus Tasks](#implemented-bonus-tasks)
 - [AI Tools Used](#ai-tools-used)
+- [Diagrams](#diagrams)
+  - [Architecture Diagram](#architecture-diagram)
+  - [Data Flow Diagram](#data-flow-diagram)
 
 ## Deliverables Overview
 
@@ -144,3 +147,175 @@ The committed output for a freshly seeded database at the default `APP_NOW` is `
 - **ChatGPT Codex [GPT-6 Luna, GPT-5.6 Terra]**: Error fixes on the frontend, minor error fixes on the backend, custom migration file codes, later added frontend and backend testing codes, rules report script ([rules_report.py](backend/rules_report.py)), testing scripts ([scripts/](scripts/)).
 - **Antigravity Agent [Gemini 3.8 Flash, Gemini 4 Hydrogen]**: Initial testing codes.
 - **Claude [Sonnect 5.5]**: README files.
+
+## Diagrams
+
+### Architecture Diagram
+
+```mermaid
+---
+config:
+  theme: neutral
+  look: neo
+  layout: elk
+---
+flowchart TB
+    USERS["Users<br/>Admins · Team Members · Observers"]
+
+    subgraph COMPOSE["Docker Compose Deployment"]
+        direction LR
+
+        subgraph FE["Frontend Container · Next.js 16 / React 19 · :3000"]
+            direction TB
+            PAGES["Pages and UI Components<br/>Login · Team Workspace · Meeting"]
+            PROVIDER["TeamWorkspaceProvider<br/>Shared State · Token Refresh"]
+            API["REST API Client<br/>Fetch · Bearer JWT"]
+            SSE["Meeting SSE Client"]
+
+            PAGES --> PROVIDER
+            PROVIDER --> API
+            PROVIDER --> SSE
+        end
+
+        subgraph BE["Backend Container · FastAPI / Python 3.13 · :8000"]
+            direction TB
+            GUARDS["Middleware and Authorization<br/>CORS · JWT · Team / Role Checks"]
+            ROUTERS["API Routers<br/>Auth · Company · Traction"]
+            VIEWS["View Functions<br/>Authentication · Workspace CRUD<br/>Meetings · SSE"]
+
+            subgraph HELPERS["Domain and Application Helpers"]
+                direction LR
+                RULES["Domain Rules<br/>EOS Rules · Conversions"]
+                SUMMARY["Summary Builder"]
+                CLOCK["Application Clock<br/>APP_NOW · America/Chicago"]
+            end
+
+            ORM["Tortoise ORM<br/>Models · Validators"]
+
+            GUARDS --> ROUTERS --> VIEWS
+            VIEWS --> RULES
+            VIEWS --> SUMMARY
+            VIEWS --> CLOCK
+            VIEWS --> ORM
+        end
+
+        subgraph DB["PostgreSQL 17 · Persistent Volume"]
+            direction TB
+            USERS_DB["User · Membership"]
+            COMPANY["Company · Team"]
+            SCORE["Measurable · Score"]
+            ROCK["Rock · Milestone"]
+            ISSUE["Issue"]
+            TODO["Todo"]
+            MEETING["Meeting · MeetingAttendee"]
+        end
+
+        MIGRATIONS["Backend Startup<br/>Migrations · Seed"]
+
+        ORM <-->|"asyncpg"| DB
+        MIGRATIONS -->|"Initialize schema and seed data"| DB
+    end
+
+    USERS --> FE
+    FE <-->|"HTTP / HTTPS · REST · JSON · Bearer JWT"| BE
+    BE -->|"Server-Sent Events · Meeting Updates"| FE
+
+    style COMPOSE fill:#f8fafc,stroke:#64748b,stroke-width:2px,stroke-dasharray: 5 5,color:#0f172a
+    style FE fill:#eef2ff,stroke:#4f46e5,stroke-width:2px,color:#1e1b4b
+    style BE fill:#ecfdf5,stroke:#059669,stroke-width:2px,color:#064e3b
+    style HELPERS fill:#fffbeb,stroke:#d97706,stroke-width:1.5px,color:#78350f
+    style DB fill:#f5f5f4,stroke:#57534e,stroke-width:2px,color:#1c1917
+```
+
+### Data Flow Diagram
+
+```mermaid
+---
+config:
+  theme: redux-color
+  look: neo
+  layout: elk
+---
+flowchart LR
+    subgraph LEGEND["Legend · Arrow Conventions"]
+        direction LR
+        L1["Source"] -->|"Request or Data Flow"| L2["Target"]
+        L3["Client"] <-->|"REST Request (Bearer JWT) / JSON Response"| L4["Backend"]
+        L5["SSE Stream"] -.->|"Async SSE Event"| L6["Client"]
+    end
+
+    subgraph Client["Client (Browsers · Next.js 16 App)"]
+        direction TB
+        C1["1. Login UI & sessionStorage<br/>JWT Access & Refresh Tokens"]
+        C2A["2a. Auth & Team Discovery<br/>GET /auth/me · GET /auth/teams"]
+        C2B["2b. Workspace Data Init<br/>TeamWorkspaceProvider (Promise.all)"]
+        C3["3. Workspace UI<br/>Measurables/Scores · Rocks · Issues · To-Dos"]
+        C4["4. Live Meeting UI<br/>Lifecycle · Join · Ratings · Meeting To-Dos/Issues"]
+        C5_MEET["5a. SSE Handler: meeting_state<br/>Update Live Meeting UI"]
+        C5_WS["5b. SSE Handler: workspace_updated<br/>Trigger REST Workspace Refetch"]
+
+        C1 --> C2A
+        C2A -->|"Selected Team"| C2B
+        C2B -->|"Hydrate State"| C3
+        C2B -->|"Hydrate State"| C4
+        C5_WS -->|"REST Refetch"| C2B
+        C5_MEET -->|"Live State"| C4
+    end
+
+    subgraph Backend["Backend Process (FastAPI)"]
+        direction TB
+        AUTHZ["Protected Operations Guard<br/>JWT Auth · Team Membership · Role Check"]
+        B1["Auth Views<br/>POST /auth/login · /auth/refresh"]
+        B2A["Auth & Team Views<br/>Resolve User & Accessible Teams"]
+        B2B["Workspace Init Views<br/>Members · Scorecard · Rocks · Issues · To-Dos"]
+        B3["Workspace Views<br/>CRUD · APP_NOW · Make It an Issue:<br/>Rock / Overdue To-Do / Measurable"]
+        B4["Meeting State View<br/>POST /meetings/state<br/>Start -> IDS -> Conclude -> End"]
+        B4A["Meeting Actions & Ratings<br/>POST /attendees · POST /ratings"]
+        B4S["Summary Builder<br/>Snapshot Saved on End"]
+        B5["SSE Stream (/meetings/{id}/sse)<br/>Polls Database Every 0.5s"]
+
+        B4 -->|"On End"| B4S
+        AUTHZ -.->|"Enforced on 2a–5"| B2B
+    end
+
+    subgraph DB["Data Store (PostgreSQL 17)"]
+        direction TB
+        D1["User · Membership"]
+        D2["Company · Team"]
+        D3["Measurable · Score · Rock<br/>Milestone · Issue · Todo"]
+        D4["Meeting (incl. summary field)<br/>MeetingAttendee"]
+    end
+
+    C1 <-->|"1. POST /auth/login (Email / JSON)"| B1
+    B1 <-->|"Read User"| D1
+
+    C2A <-->|"2a. REST Request (Bearer JWT) / JSON Response"| B2A
+    B2A <-->|"Read User, Membership"| D1
+    B2A <-->|"Read Team"| D2
+
+    C2B <-->|"2b. Parallel REST Requests (Bearer JWT) / JSON"| B2B
+    B2B <-->|"Read Members & Workspace Entities"| D3
+
+    C3 <-->|"3. REST Request (Bearer JWT) / JSON Response"| B3
+    B3 <-->|"Read/Write Workspace Entities"| D3
+
+    C4 <-->|"4a. REST Lifecycle (Bearer JWT) / JSON"| B4
+    C4 <-->|"4b. REST Join & Ratings (Bearer JWT) / JSON"| B4A
+    B4 <-->|"Read/Write Meeting & Initial Attendee"| D4
+    B4A <-->|"Write Attendee & Rating"| D4
+    B4S -->|"Persist Snapshot in Meeting.summary"| D4
+
+    DB -->|"5. Poll Every 0.5s"| B5
+    B5 -.->|"event: meeting_state"| C5_MEET
+    B5 -.->|"event: workspace_updated"| C5_WS
+
+    classDef client fill:#eef2ff,stroke:#4f46e5,stroke-width:1.5px,color:#1e1b4b
+    classDef backend fill:#ecfdf5,stroke:#059669,stroke-width:1.5px,color:#064e3b
+    classDef data fill:#f5f5f4,stroke:#78716c,stroke-width:1.5px,color:#1c1917
+    classDef guard fill:#fef2f2,stroke:#dc2626,stroke-width:1.5px,stroke-dasharray: 4 4,color:#7f1d1d
+
+    class C1,C2A,C2B,C3,C4,C5_MEET,C5_WS client
+    class B1,B2A,B2B,B3,B4,B4A,B4S,B5 backend
+    class D1,D2,D3,D4 data
+    class AUTHZ guard
+```
