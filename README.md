@@ -36,6 +36,7 @@ A team-management app modeled on Ninety's EOS edition: Scorecard (Measurables), 
 - [Playwright Failed Artifact](frontend/artifacts/meeting-sync-failure-trace.zip)
 - [Decisions Record.md](docs/Decisions%20Record.md)
 - [App Recording Loom](https://www.loom.com/share/053263bc308a462496cb43f457e96915)
+- [App Architecture Explanation Loom](https://www.loom.com/share/cac4e177c96b40049d6c411673b06755)
 
 ## Repository Layout
 
